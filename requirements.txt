@@ -1,0 +1,4 @@
+streamlit>=1.67
+beautifulsoup4
+openpyxl
+Pillow>=10.1
