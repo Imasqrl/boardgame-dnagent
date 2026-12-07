@@ -17,7 +17,7 @@ import bgg
 from art import game_cover, helix, profile_art
 from core import (ROOT, cached_bgdb_game, connect, duration_summaries, duration_text, duration_under,
                   import_images, import_plays, import_trait_workbook, load_metadata, parse_bga,
-                  parse_workbook, profile, save_bgdb_game, traits)
+                  parse_trait_workbook, parse_workbook, profile, save_bgdb_game, traits)
 
 st.set_page_config(page_title="Boardgame DNAgent", page_icon=":material/genetics:", layout="wide")
 hosted = st.session_state.get("_dnagent_hosted_mode", False)
@@ -33,6 +33,11 @@ db = connect(db_path)
 @st.cache_data(ttl=300, max_entries=100, show_spinner=False)
 def search_bgdb(title: str) -> list[dict]:
     return bgdb.search(title)
+
+
+@st.cache_data(max_entries=2, show_spinner=False)
+def bundled_workbook(content: bytes) -> list[dict]:
+    return parse_trait_workbook(content)
 
 
 def navigate(target: str) -> None:
@@ -137,7 +142,8 @@ if page == "Home & import":
     st.caption("XML import, rulebook grounding and share cards are not available yet.")
 
 all_plays = [dict(row) for row in db.execute("SELECT * FROM plays")]
-metadata = load_metadata(db)
+bundled_games = bundled_workbook((ROOT / "assets" / "BGG-GameTitles-Themed.xlsx").read_bytes())
+metadata = load_metadata(db, bundled_games)
 
 if page in {"My gaming DNA", "Explore strands", "Find your next table", "Game Oracle"}:
     with st.sidebar:
@@ -173,7 +179,7 @@ elif page == "My gaming DNA":
         else:
             st.write("Your gaming identity is taking shape from your play history. Match game metadata to reveal its mechanics and themes.")
         if descriptors:
-            st.write("Your workbook describes these games with terms such as " + ", ".join(list(descriptors)[:3]) + ".")
+            st.write("The theme workbook describes these games with terms such as " + ", ".join(list(descriptors)[:3]) + ".")
         st.write(f"Your leading DNA element is **{top[0]['title']}**, with {top[0]['plays']} recorded plays in this view.")
         st.caption("A history reflects what you played, not necessarily every game you liked.")
     with summary:
@@ -183,7 +189,7 @@ elif page == "My gaming DNA":
             st.write("**Top themes:** " + (", ".join(list(themes)[:3]) if themes else "Not yet available"))
             if descriptors:
                 st.write("**Top descriptive terms:** " + ", ".join(list(descriptors)[:3]))
-                st.caption("Descriptive terms from your workbook can include mechanics, styles and components.")
+                st.caption("Descriptive terms from the bundled or uploaded workbook can include mechanics, styles and components.")
             if durations:
                 st.write("**Listed durations (weighted averages):**")
                 for source, estimate in durations.items():
@@ -242,7 +248,7 @@ elif page == "Explore strands":
     field = st.radio("Trait", list(fields), index=default, horizontal=True)
     strands = traits(top, metadata, fields[field])
     if field == "Descriptive terms":
-        st.caption("Terms from your workbook may describe mechanics, styles, themes or components.")
+        st.caption("Terms from the bundled or uploaded workbook may describe mechanics, styles, themes or components.")
     if not strands:
         st.info("Match your top games to a metadata source to explore these strands.")
     else:
@@ -255,7 +261,7 @@ elif page == "Explore strands":
 
 elif page == "Find your next table":
     st.header("Find your next table")
-    st.caption("Suggestions use your locally matched metadata catalog. Match more games to widen it.")
+    st.caption("Suggestions use the bundled and locally matched metadata catalog. Match more games to widen it.")
     reference = set(traits(top, metadata, "mechanics")) | set(traits(top, metadata, "themes"))
     played_titles = {p["title"].casefold() for p in all_plays if not p["abandoned"]}
     top_titles = {g["title"].casefold() for g in top}
@@ -282,7 +288,7 @@ elif page == "Find your next table":
 
 elif page == "Game Oracle":
     st.header("Ask the Game Oracle")
-    st.caption("A local, rule-based prototype: search only games you have added to your catalog. It recognizes player counts, 'under N minutes' and known 'like X' titles; select other traits manually.")
+    st.caption("A local, rule-based prototype: search the bundled and locally matched catalog. It recognizes player counts, 'under N minutes' and known 'like X' titles; select other traits manually.")
     question = st.text_input("What are you looking for?", placeholder="A game for 4 players under 45 minutes")
     if st.button("Make editable filters"):
         cap = re.search(r"\b(\d+)\s+or\s+fewer\s+(?:players?|people)\b", question, re.I)
@@ -345,12 +351,13 @@ elif page == "Game Oracle":
 
 elif page == "Game metadata":
     st.header("Connect the game dots")
+    st.caption("The supplied theme workbook is included by default. Import another workbook to add or override its descriptions.")
     with st.expander("Import a local theme workbook"):
         theme_file = st.file_uploader("Workbook with Game Title, Theme and Descriptive terms", type=["xlsx"])
         if st.button("Import theme workbook", disabled=theme_file is None):
             try:
                 count = import_trait_workbook(db, theme_file.getvalue())
-                metadata = load_metadata(db)
+                metadata = load_metadata(db, bundled_games)
                 st.success(f"Saved descriptions for {count} games locally. Titles match your history exactly, ignoring case.")
             except (ValueError, OSError, zipfile.BadZipFile) as error:
                 st.error(f"Workbook import failed: {error}")
@@ -412,11 +419,11 @@ elif page == "Game metadata":
                             db.execute("INSERT OR REPLACE INTO metadata (title,bgg_id,data) VALUES (?,?,?)", (alias, game["id"], json.dumps(game)))
                     st.success(f"Saved {game['title']} for {alias} from {provider}." + (" Reused the recent local cache." if cached else ""))
                     st.session_state.metadata_results = []
-                    metadata = load_metadata(db)
+                    metadata = load_metadata(db, bundled_games)
                 except ValueError as error:
                     st.error(str(error))
     if metadata:
-        st.caption(f"{len(metadata)} locally matched games.")
+        st.caption(f"{len(metadata)} catalog games available, including bundled and saved entries.")
 
 if any("Board Game Database" in game["sources"] for game in metadata.values()) or (
     page == "Game metadata" and st.session_state.get("metadata_search", (None,))[0] == "Board Game Database"
@@ -424,6 +431,6 @@ if any("Board Game Database" in game["sources"] for game in metadata.values()) o
 ):
     st.caption("Data from [theboardgamedb.com](https://theboardgamedb.com) · CC BY-NC 4.0, noncommercial use.")
 if metadata:
-    st.caption("For shared fields, BGG is preferred, followed by Board Game Database and your workbook. Play-time estimates remain separate.")
+    st.caption("For shared fields, BGG is preferred, followed by Board Game Database, uploaded workbooks and the bundled workbook. Play-time estimates remain separate.")
 
 db.close()

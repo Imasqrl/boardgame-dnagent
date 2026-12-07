@@ -9,10 +9,46 @@ import sys
 from openpyxl import Workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from core import connect, import_plays, import_trait_workbook, load_metadata, parse_bga, parse_workbook, profile, traits
+from core import connect, import_plays, import_trait_workbook, load_metadata, parse_bga, parse_trait_workbook, parse_workbook, profile, traits
 
 
 class PrototypeTests(unittest.TestCase):
+    def test_bundled_workbook_defaults_and_source_precedence(self):
+        catalog = parse_trait_workbook((Path(__file__).resolve().parents[1] / "assets" / "BGG-GameTitles-Themed.xlsx").read_bytes())
+        db = connect(":memory:")
+        game = load_metadata(db, catalog)["castle combo"]
+        self.assertEqual(game["themes"], ["Medieval kingdom"])
+        self.assertIn("tableau building", game["descriptors"])
+        self.assertEqual(game["mechanics"], [])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM external_metadata").fetchone()[0], 0)
+
+        book = Workbook()
+        book.active.append(["Game Title", "Theme", "Descriptive terms"])
+        book.active.append(["Castle Combo", "User theme", None])
+        content = io.BytesIO()
+        book.save(content)
+        import_trait_workbook(db, content.getvalue())
+        game = load_metadata(db, catalog)["castle combo"]
+        self.assertEqual(game["themes"], ["User theme"])
+        self.assertIn("tableau building", game["descriptors"])
+        book.active.cell(row=2, column=3, value="custom term")
+        content = io.BytesIO()
+        book.save(content)
+        import_trait_workbook(db, content.getvalue())
+        self.assertEqual(load_metadata(db, catalog)["castle combo"]["descriptors"], ["custom term"])
+
+        db.execute("INSERT INTO external_metadata VALUES (?,?,?,?,?)", (
+            "Castle Combo", "Board Game Database", "42",
+            json.dumps({"title": "Castle Combo", "themes": ["Database theme"]}), "2025-01-01"))
+        self.assertEqual(load_metadata(db, catalog)["castle combo"]["themes"], ["Database theme"])
+        db.execute("INSERT INTO metadata VALUES (?,?,?)", (
+            "Castle Combo", 42, json.dumps({"title": "Castle Combo", "themes": ["BGG theme"]})))
+        game = load_metadata(db, catalog)["castle combo"]
+        self.assertEqual(game["themes"], ["BGG theme"])
+        self.assertEqual(game["descriptors"], ["custom term"])
+        self.assertEqual(len(game["sources"]), 4)
+        db.close()
+
     def test_standalone_bga_import(self):
         html = b"""
         <a href="/gamestats?player=42">profile</a><table>

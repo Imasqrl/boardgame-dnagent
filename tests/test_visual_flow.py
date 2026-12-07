@@ -16,6 +16,25 @@ from core import connect, import_plays, import_trait_workbook
 
 
 class VisualFlowTests(unittest.TestCase):
+    def test_hosted_profile_uses_bundled_workbook_without_import(self):
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=30).run()
+        db = connect(Path(app.session_state["_dnagent_tempdir"].name) / "profile.db")
+        import_plays(db, [{"source": "manual", "play_id": "1", "title": "Castle Combo",
+                           "played": "2025-01-01", "player_count": 2, "abandoned": False, "thumbnail": None}])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM external_metadata").fetchone()[0], 0)
+        db.close()
+        app.session_state["navigation"] = "My gaming DNA"
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("The Medieval Kingdom Explorer" in item.value for item in app.header))
+        self.assertTrue(any("card combo" in item.value for item in app.markdown))
+        self.assertTrue(any("Medieval kingdom" in item.value for item in app.markdown))
+        app.session_state["navigation"] = "Explore strands"
+        app.run()
+        next(item for item in app.radio if item.label == "Trait").set_value("Descriptive terms").run()
+        self.assertFalse(app.exception)
+        self.assertIn("tableau building", next(item for item in app.selectbox if item.label == "Choose a strand").options)
+
     def test_hosted_sessions_have_separate_temporary_histories(self):
         with tempfile.TemporaryDirectory() as directory:
             local_path = Path(directory) / "local.db"

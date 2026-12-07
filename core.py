@@ -227,15 +227,17 @@ def import_trait_workbook(db: sqlite3.Connection, content: bytes) -> int:
     return len(games)
 
 
-def load_metadata(db: sqlite3.Connection) -> dict:
+def load_metadata(db: sqlite3.Connection, bundled_games: list[dict] | None = None) -> dict:
     records = defaultdict(dict)
+    for game in bundled_games or []:
+        records[game["title"].casefold()]["Bundled workbook"] = game
     for row in db.execute("SELECT title,data FROM metadata"):
         records[row["title"].casefold()]["BGG"] = json.loads(row["data"])
     for row in db.execute("SELECT title,source,data FROM external_metadata"):
         records[row["title"].casefold()][row["source"]] = json.loads(row["data"])
     result = {}
     for key, sources in records.items():
-        preferred = [sources[name] for name in ("BGG", "Board Game Database", "Provided workbook") if name in sources]
+        preferred = [sources[name] for name in ("BGG", "Board Game Database", "Provided workbook", "Bundled workbook") if name in sources]
         game = {"sources": sources, "duration_estimates": {}}
         for field in ("title", "mechanics", "themes", "descriptors", "min_players", "max_players", "year"):
             game[field] = next((record[field] for record in preferred if record.get(field)), [] if field in ("mechanics", "themes", "descriptors") else None)
